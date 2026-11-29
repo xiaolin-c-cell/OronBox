@@ -1013,8 +1013,27 @@ class LocalDeviceManager extends DeviceManager {
   }
 
   void _onBluetoothEndpoint(BluetoothEndpoint endpoint) {
-    final endpointName = endpoint.name.trim();
-    if (endpointName.isEmpty || endpointName == 'Unknown device') return;
+    var endpointName = endpoint.name.trim();
+    // iOS 的 CoreBluetooth 經常先拋出沒有名字的外設（Complete Local Name
+    // 只出現在 scan response 裡，有時要連上後才讀得到）。上一版把無名端點
+    // 全部丟掉，導致 iOS 上 BLE 掃描列表空白、根本搜不到手錶。這裡改用
+    // 廣播數據把無名 BLE 端點補出可辨識的名字；之後真名到達時同一地址
+    // 的條目會被新廣播覆蓋。
+    if (endpointName.isEmpty || endpointName == 'Unknown device') {
+      if (endpoint.connectType != ConnectType.ble) return;
+      final rescued = _rescuedNameForAnonymousBleEndpoint(endpoint);
+      if (rescued == null) return;
+      endpointName = rescued;
+      endpoint = BluetoothEndpoint(
+        name: rescued,
+        address: endpoint.address,
+        connectType: endpoint.connectType,
+        rssi: endpoint.rssi,
+        serviceUuids: endpoint.serviceUuids,
+        pdId: endpoint.pdId,
+        xiaomiRegistered: endpoint.xiaomiRegistered,
+      );
+    }
 
     final resolvedProfile = _resolveEndpointProfile(endpoint);
     // macOS CoreBluetooth exposes only a UUID for BLE peripherals. Xiaomi
@@ -1083,6 +1102,26 @@ class LocalDeviceManager extends DeviceManager {
       return left.name.toLowerCase().compareTo(right.name.toLowerCase());
     });
     return sorted;
+  }
+
+  /// iOS CoreBluetooth 回報的 BLE 外設可能沒有名字，此時只能依靠廣播裡的
+  /// 結構化數據辨認：小米系設備帶 0xFE95 Service Data（可取出 pdId 反查
+  /// 型號目錄），ZeppOS 設備帶 0x1530 服務 UUID。兩者都沒有就無法辨認，
+  /// 維持丟棄，避免列表被真正無關的設備灌爆。
+  String? _rescuedNameForAnonymousBleEndpoint(BluetoothEndpoint endpoint) {
+    final pdId = endpoint.pdId;
+    if (pdId != null && pdId > 0) {
+      final entry = XiaomiDeviceCatalog.instance.find(pdId: pdId);
+      final catalogName = entry?.displayName.trim();
+      if (catalogName != null && catalogName.isNotEmpty) {
+        return catalogName;
+      }
+    }
+    if (endpoint.serviceUuids.any(_isZeppOsServiceUuid)) {
+      // 留一個通用名字，_scanDisplayName 會把它補成「ZeppOS Device」。
+      return 'Device';
+    }
+    return null;
   }
 
   String _endpointTransportKey(String address, ConnectType connectType) =>
