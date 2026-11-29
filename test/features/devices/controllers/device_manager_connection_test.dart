@@ -18,6 +18,7 @@ import 'package:oronbox/src/core/services/shared_prefs_service.dart';
 import 'package:oronbox/src/device/core/bluetooth_platform.dart';
 import 'package:oronbox/src/device/core/connect_type.dart';
 import 'package:oronbox/src/device/core/device_state.dart';
+import 'package:oronbox/src/device/xiaomi/xiaomi_device_catalog.dart';
 import 'package:oronbox/src/features/devices/controllers/device_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -97,6 +98,94 @@ void main() {
       },
     );
   }
+
+  group('anonymous BLE endpoint rescue', () {
+    test(
+      'keeps a nameless Xiaomi BLE endpoint resolvable by advertised pdId',
+      () async {
+        final platform = _ScanFeedingBluetoothPlatform();
+        final container = ProviderContainer(
+          overrides: [
+            bluetoothPlatformProvider.overrideWithValue(platform),
+          ],
+        );
+        addTearDown(container.dispose);
+        final manager = container.read(deviceManagerProvider.notifier);
+        await manager.startBluetoothScan();
+
+        // iOS CoreBluetooth surfaces peripherals before any name is known;
+        // the 0xFE95 service data still carries the pdId.
+        platform.emit(
+          const BluetoothEndpoint(
+            name: 'Unknown device',
+            address: '4F9A8B3C-1111-2222-3333-444444444444',
+            connectType: ConnectType.ble,
+            pdId: 7673,
+          ),
+        );
+        await Future<void>.delayed(Duration.zero);
+
+        final state = container.read(deviceManagerProvider);
+        expect(state.scannedDevices, hasLength(1));
+        expect(
+          state.scannedDevices.single.name,
+          XiaomiDeviceCatalog.instance.find(pdId: 7673)!.displayName,
+        );
+        expect(state.scannedDevices.single.connectType, 'ble');
+      },
+    );
+
+    test('labels a nameless ZeppOS BLE endpoint from its service UUID',
+        () async {
+      final platform = _ScanFeedingBluetoothPlatform();
+      final container = ProviderContainer(
+        overrides: [
+          bluetoothPlatformProvider.overrideWithValue(platform),
+        ],
+      );
+      addTearDown(container.dispose);
+      final manager = container.read(deviceManagerProvider.notifier);
+      await manager.startBluetoothScan();
+
+      platform.emit(
+        const BluetoothEndpoint(
+          name: 'Unknown device',
+          address: '5A0B1C2D-aaaa-bbbb-cccc-dddddddddddd',
+          connectType: ConnectType.ble,
+          serviceUuids: ['00001530-0000-3512-2118-0009af100700'],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final state = container.read(deviceManagerProvider);
+      expect(state.scannedDevices, hasLength(1));
+      expect(state.scannedDevices.single.name, 'ZeppOS Device');
+    });
+
+    test('drops a nameless BLE endpoint with no recognizable advertisement',
+        () async {
+      final platform = _ScanFeedingBluetoothPlatform();
+      final container = ProviderContainer(
+        overrides: [
+          bluetoothPlatformProvider.overrideWithValue(platform),
+        ],
+      );
+      addTearDown(container.dispose);
+      final manager = container.read(deviceManagerProvider.notifier);
+      await manager.startBluetoothScan();
+
+      platform.emit(
+        const BluetoothEndpoint(
+          name: 'Unknown device',
+          address: '6B1C2D3E-aaaa-bbbb-cccc-eeeeeeeeeeee',
+          connectType: ConnectType.ble,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(container.read(deviceManagerProvider).scannedDevices, isEmpty);
+    });
+  });
 
   test(
     'cloud import repairs duplicate MAC records and preserves the endpoint',
@@ -417,6 +506,15 @@ class _BlockingBluetoothPlatform implements BluetoothPlatform {
 
   @override
   Future<void> disconnectAll() async {}
+}
+
+class _ScanFeedingBluetoothPlatform extends _BlockingBluetoothPlatform {
+  final _scanController = StreamController<BluetoothEndpoint>.broadcast();
+
+  @override
+  Stream<BluetoothEndpoint> get scanStream => _scanController.stream;
+
+  void emit(BluetoothEndpoint endpoint) => _scanController.add(endpoint);
 }
 
 class _LegacyPairedDeviceManager extends LocalDeviceManager {
