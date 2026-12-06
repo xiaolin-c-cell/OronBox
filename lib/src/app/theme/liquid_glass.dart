@@ -11,7 +11,16 @@ import 'package:flutter/widgets.dart'
         IconData,
         Row,
         MainAxisSize,
-        MediaQueryData;
+        MediaQueryData,
+        MediaQuery,
+        StatelessWidget,
+        ClipRRect,
+        BackdropFilter,
+        Color,
+        Brightness,
+        BorderRadius,
+        Border,
+        BoxDecoration;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquidum/liquidum.dart';
 import 'package:oronbox/src/core/services/shared_prefs_service.dart';
@@ -140,10 +149,64 @@ final liquidGlassProgressiveProvider =
       LiquidGlassProgressiveNotifier.new,
     );
 
-/// widget build 期间调用：玻璃总开关是否生效（含平台判断）。
+/// widget build 期间调用：是否显示玻璃（动态或静态）总开关。
+/// 老 iOS 设备虽不支持动态 shader 玻璃，但仍应显示静态模糊玻璃，
+/// 因此这里只看平台是 iOS + 用户开关，具体走哪种实现由各组件分流。
 bool glassEnabled(WidgetRef ref) {
-  if (!supportsDynamicGlass) return false;
+  if (!isIOSPlatform) return false;
   return ref.watch(liquidGlassEnabledProvider);
+}
+
+/// 老 iOS 设备（不支持动态 shader 玻璃）是否应显示静态模糊玻璃。
+/// 静态玻璃用 Flutter 原生 BackdropFilter，GPU 一次性模糊，不走 liquidum
+/// 的「快照采样 → 亮度切换 → 重绘 → 再采样」反馈回路，因此不会闪烁。
+bool useStaticGlass(WidgetRef ref) {
+  return isIOSPlatform && !supportsDynamicGlass && ref.watch(liquidGlassEnabledProvider);
+}
+
+/// 平台感知的静态模糊玻璃面：动态玻璃不可用时用它保留真实的背景模糊观感。
+class StaticGlassPanel extends StatelessWidget {
+  const StaticGlassPanel({
+    super.key,
+    required this.child,
+    this.radius = 20,
+    this.blur = 18,
+    this.tint,
+  });
+
+  final Widget child;
+  final double radius;
+  final double blur;
+  final Color? tint;
+
+  @override
+  Widget build(BuildContext context) {
+    final brightness = MediaQuery.platformBrightnessOf(context);
+    final color =
+        tint ??
+        (brightness == Brightness.dark
+            ? const Color(0x2E000000)
+            : const Color(0x8FFFFFFF));
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        filter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        child: material.Container(
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+              color: brightness == Brightness.dark
+                  ? const Color(0x33FFFFFF)
+                  : const Color(0x33000000),
+              width: 0.6,
+            ),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
 }
 
 /// widget build 期间调用：当前档位（含平台判断）。
@@ -179,6 +242,11 @@ class AdaptiveGlassPanel extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     if (!glassEnabled(ref)) return fallback(child);
 
+    // 老 iOS 设备：动态 shader 玻璃会闪烁，改用原生 BackdropFilter 静态玻璃。
+    if (useStaticGlass(ref)) {
+      return StaticGlassPanel(radius: radius, child: child);
+    }
+
     final level = glassLevel(ref);
     final progressive = ref.watch(liquidGlassProgressiveProvider);
     final style =
@@ -212,7 +280,8 @@ class AdaptiveGlassButton extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!glassEnabled(ref)) {
+    // 未启用玻璃，或老 iOS 设备（动态 shader 会闪）：用稳定的 Material 控件。
+    if (!glassEnabled(ref) || useStaticGlass(ref)) {
       final content = icon == null
           ? material.Text(label)
           : Row(
@@ -247,7 +316,7 @@ class AdaptiveGlassSwitch extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!glassEnabled(ref)) {
+    if (!glassEnabled(ref) || useStaticGlass(ref)) {
       return material.Switch(value: value, onChanged: onChanged);
     }
     return GlassSwitch(value: value, onChanged: onChanged ?? (_) {});
