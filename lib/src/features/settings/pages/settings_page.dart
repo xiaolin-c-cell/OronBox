@@ -58,7 +58,7 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = AppLocalizations.of(context)!;
-    final showLiquidGlassSettings = isIOSPlatform;
+    final showLiquidGlassSettings = supportsDynamicGlass;
     final showDesktopAccentSource =
         !kIsWeb && defaultTargetPlatform == TargetPlatform.linux;
     final showWideNavigationPosition = useWideLayout(

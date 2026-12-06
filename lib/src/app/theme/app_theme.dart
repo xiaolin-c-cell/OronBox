@@ -2,6 +2,8 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:oronbox/src/app/theme/liquid_glass.dart'
+    show isIOSPlatform, supportsDynamicGlass;
 
 ThemeData oledDarkTheme(ThemeData defaultDarkTheme) {
   return defaultDarkTheme.copyWith(
@@ -75,10 +77,25 @@ abstract final class AppTheme {
     return oledDarkTheme(buildDarkTheme(colorScheme: colorScheme));
   }
 
+  /// 静态玻璃仅用于无法稳定渲染 liquidum 动态 shader 玻璃的老 iOS 设备
+  /// （Home 键机型）。无实时模糊，靠高不透明底色 + 高光描边维持层次——
+  /// 若透明度太低，滚动内容会直接从半透明层透视出来造成文字串色。
+  static bool get _useStaticGlass => isIOSPlatform && !supportsDynamicGlass;
+
+  static Color _staticGlassSurface(Color base, Brightness brightness) =>
+      base.withValues(alpha: brightness == Brightness.dark ? 0.88 : 0.95);
+
+  static BorderSide _staticGlassRim(Brightness brightness) => BorderSide(
+        color: (brightness == Brightness.dark ? Colors.white : Colors.black)
+            .withValues(alpha: brightness == Brightness.dark ? 0.18 : 0.12),
+        width: 0.6,
+      );
+
   static ThemeData _buildTheme(
     Brightness brightness, {
     ColorScheme? colorScheme,
   }) {
+    final staticGlass = _useStaticGlass;
     final effectiveColorScheme = _withLayeredSurfaces(
       colorScheme ??
           ColorScheme.fromSeed(
@@ -99,7 +116,12 @@ abstract final class AppTheme {
       appBarTheme: AppBarTheme(
         centerTitle: false,
         scrolledUnderElevation: 0,
-        backgroundColor: effectiveColorScheme.surfaceContainerLowest,
+        backgroundColor: staticGlass
+            ? _staticGlassSurface(
+                effectiveColorScheme.surfaceContainerLowest,
+                brightness,
+              )
+            : effectiveColorScheme.surfaceContainerLowest,
         systemOverlayStyle: SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
           systemNavigationBarColor: Colors.transparent,
@@ -113,8 +135,18 @@ abstract final class AppTheme {
       cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        color: effectiveColorScheme.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: staticGlass
+              ? _staticGlassRim(brightness)
+              : BorderSide.none,
+        ),
+        color: staticGlass
+            ? _staticGlassSurface(
+                effectiveColorScheme.surfaceContainerHigh,
+                brightness,
+              )
+            : effectiveColorScheme.surfaceContainerHigh,
       ),
       chipTheme: ChipThemeData(
         elevation: 0,
@@ -168,13 +200,23 @@ abstract final class AppTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         elevation: 0,
-        backgroundColor: effectiveColorScheme.surfaceContainer,
+        backgroundColor: staticGlass
+            ? _staticGlassSurface(
+                effectiveColorScheme.surfaceContainer,
+                brightness,
+              )
+            : effectiveColorScheme.surfaceContainer,
         indicatorShape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
         ),
       ),
       navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: effectiveColorScheme.surfaceContainer,
+        backgroundColor: staticGlass
+            ? _staticGlassSurface(
+                effectiveColorScheme.surfaceContainer,
+                brightness,
+              )
+            : effectiveColorScheme.surfaceContainer,
         indicatorShape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
         ),
@@ -183,12 +225,17 @@ abstract final class AppTheme {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
       bottomSheetTheme: BottomSheetThemeData(
-        shape: const RoundedRectangleBorder(
+        shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+          side: staticGlass
+              ? _staticGlassRim(brightness)
+              : BorderSide.none,
         ),
         clipBehavior: Clip.antiAlias,
         showDragHandle: true,
-        backgroundColor: effectiveColorScheme.surface,
+        backgroundColor: staticGlass
+            ? _staticGlassSurface(effectiveColorScheme.surface, brightness)
+            : effectiveColorScheme.surface,
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,

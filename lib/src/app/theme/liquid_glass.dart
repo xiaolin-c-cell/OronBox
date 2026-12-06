@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart'
     show
@@ -8,7 +10,8 @@ import 'package:flutter/widgets.dart'
         VoidCallback,
         IconData,
         Row,
-        MainAxisSize;
+        MainAxisSize,
+        MediaQueryData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:liquidum/liquidum.dart';
 import 'package:oronbox/src/core/services/shared_prefs_service.dart';
@@ -36,6 +39,27 @@ enum LiquidGlassLevel {
 /// 低于 iOS 26 会降级为毛玻璃观感，但仍是玻璃材质，不会退回 Material。
 bool get isIOSPlatform =>
     !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+/// 设备是否具备稳定渲染动态玻璃的条件。
+///
+/// liquidum 的每块玻璃都自带一条反馈回路：FrameSampler 每 50ms 对
+/// backdrop 做一次 toImage 快照算亮度，亮度变化触发 0.5s 弹簧动画与
+/// 重绘（`_repaint.notify()`），重绘又产生新帧、触发下一次采样；
+/// `wouldKeep()` 要求亮度完全相等才停手，读数稍有抖动就会重新动画。
+///
+/// Home 键 iPhone（A9~A11、60Hz、无刘海）的 GPU 扛不住页面上多块玻璃
+/// 各自的离屏快照 + shader，帧率崩塌、明暗反复横跳，表现为疯狂闪烁。
+/// 这类设备统一回退到稳定材质，与苹果对老设备的玻璃降级策略一致。
+///
+/// 用 viewPadding 而非机型列表判断：刘海/灵动岛机型竖屏 top >= 44、
+/// 横屏左右 >= 44；Home 键机型各边均 <= 20。零新增依赖。
+bool get supportsDynamicGlass {
+  if (!isIOSPlatform) return false;
+  final views = ui.PlatformDispatcher.instance.views;
+  if (views.isEmpty) return true;
+  final padding = MediaQueryData.fromView(views.first).padding;
+  return padding.top >= 40 || padding.left >= 40 || padding.right >= 40;
+}
 
 LiquidGlassLevel liquidGlassLevelFromName(String? name) =>
     LiquidGlassLevel.values.firstWhere(
@@ -118,7 +142,7 @@ final liquidGlassProgressiveProvider =
 
 /// widget build 期间调用：玻璃总开关是否生效（含平台判断）。
 bool glassEnabled(WidgetRef ref) {
-  if (!isIOSPlatform) return false;
+  if (!supportsDynamicGlass) return false;
   return ref.watch(liquidGlassEnabledProvider);
 }
 
